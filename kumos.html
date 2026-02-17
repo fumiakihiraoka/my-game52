@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cloud Artist Mobile</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #4facfe 0%, #00f2fe 100%);
+            font-family: sans-serif;
+            touch-action: none; /* ブラウザのデフォルト動作（ズーム等）を無効化 */
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            max-width: 400px;
+            background: rgba(255, 255, 255, 0.25);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border-radius: 20px;
+            padding: 15px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 100;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+        .controls-row {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .control-item {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        label {
+            font-size: 11px;
+            color: #fff;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.2);
+            font-weight: bold;
+        }
+        input[type="range"] {
+            width: 100%;
+            height: 8px;
+            border-radius: 5px;
+            appearance: none;
+            background: rgba(255, 255, 255, 0.5);
+        }
+        input[type="color"] {
+            width: 40px;
+            height: 40px;
+            border: none;
+            border-radius: 50%;
+            background: none;
+            cursor: pointer;
+        }
+        button {
+            background: #fff;
+            color: #4facfe;
+            border: none;
+            padding: 10px;
+            border-radius: 12px;
+            font-weight: bold;
+            font-size: 14px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            active: transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div id="ui">
+    <div class="controls-row">
+        <div class="control-item">
+            <label>太さ</label>
+            <input type="range" id="size" min="15" max="70" value="35">
+        </div>
+        <div class="control-item" style="flex: 0;">
+            <label>色み</label>
+            <input type="color" id="cloudColor" value="#ffffff">
+        </div>
+    </div>
+    <button id="clear">突風を吹かせて消す</button>
+</div>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const sizeInput = document.getElementById('size');
+    const colorInput = document.getElementById('cloudColor');
+    const clearBtn = document.getElementById('clear');
+
+    let particles = [];
+    let isDrawing = false;
+    let isGusting = false;
+    let width, height;
+
+    // スプライト（雲の素）の事前描画用
+    const spriteCanvas = document.createElement('canvas');
+    const sCtx = spriteCanvas.getContext('2d');
+    const spriteSize = 128;
+    spriteCanvas.width = spriteCanvas.height = spriteSize;
+
+    function updateSprite() {
+        const color = colorInput.value;
+        sCtx.clearRect(0, 0, spriteSize, spriteSize);
+        const grad = sCtx.createRadialGradient(spriteSize/2, spriteSize/2, 0, spriteSize/2, spriteSize/2, spriteSize/2);
+        grad.addColorStop(0, color + "55");
+        grad.addColorStop(0.4, color + "22");
+        grad.addColorStop(1, color + "00");
+        sCtx.fillStyle = grad;
+        sCtx.fillRect(0, 0, spriteSize, spriteSize);
+    }
+
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+    updateSprite();
+    colorInput.addEventListener('input', updateSprite);
+
+    class Particle {
+        constructor(x, y, size) {
+            this.x = x;
+            this.y = y;
+            this.size = size;
+            this.vx = -0.15 - Math.random() * 0.15; // 右から左への微風
+            this.vy = (Math.random() - 0.5) * 0.05;
+            this.dx = (Math.random() - 0.5) * 0.15; // 拡散
+            this.dy = (Math.random() - 0.5) * 0.15; // 拡散
+            this.life = 1.0;
+        }
+
+        update() {
+            this.x += this.vx + this.dx;
+            this.y += this.vy + this.dy;
+            if (isGusting) {
+                this.vx -= 0.7;
+                this.life -= 0.02;
+            }
+            return (this.x + this.size > 0 && this.life > 0);
+        }
+
+        draw() {
+            ctx.globalAlpha = this.life;
+            ctx.drawImage(spriteCanvas, this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+        }
+    }
+
+    function handleStart(e) {
+        isDrawing = true;
+        handleMove(e);
+    }
+
+    function handleMove(e) {
+        if (!isDrawing) return;
+        const t = e.touches ? e.touches[0] : e;
+        // UIに触れている時は描画しない（誤爆防止）
+        if (e.target.closest('#ui')) return;
+
+        const s = parseInt(sizeInput.value);
+        for(let i=0; i<2; i++) {
+            const ox = (Math.random() - 0.5) * s;
+            const oy = (Math.random() - 0.5) * s;
+            particles.push(new Particle(t.clientX + ox, t.clientY + oy, s * (0.8 + Math.random())));
+        }
+    }
+
+    canvas.addEventListener('mousedown', handleStart);
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', () => isDrawing = false);
+
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleStart(e); }, {passive: false});
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e); }, {passive: false});
+    window.addEventListener('touchend', () => isDrawing = false);
+
+    clearBtn.addEventListener('click', () => {
+        isGusting = true;
+        setTimeout(() => { particles = []; isGusting = false; }, 2000);
+    });
+
+    function loop() {
+        ctx.clearRect(0, 0, width, height);
+        ctx.globalCompositeOperation = 'screen';
+        particles = particles.filter(p => {
+            if (p.update()) {
+                p.draw();
+                return true;
+            }
+            return false;
+        });
+        ctx.globalCompositeOperation = 'source-over';
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+</body>
+</html>
